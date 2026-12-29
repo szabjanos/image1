@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TargetSpot: Classroom Described Edition</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    input, textarea, select {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #020617;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .playfield-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .hud-btn {
+      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .hud-btn:active:not(:disabled) {
+      transform: scale(0.95);
+    }
+    .hud-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    @keyframes shake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-7px, 2px); }
+      40% { transform: translate(7px, -2px); }
+      60% { transform: translate(-5px, 1px); }
+      80% { transform: translate(5px, -1px); }
+    }
+    .shake-fx {
+      animation: shake 0.3s ease-in-out;
+    }
+    @keyframes pulse-border {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.8); box-shadow: 0 0 16px rgba(245, 158, 11, 0.4); }
+      50% { border-color: rgba(245, 158, 11, 0.2); box-shadow: 0 0 4px rgba(245, 158, 11, 0.1); }
+    }
+    .pulse-highlight {
+      animation: pulse-border 1.5s ease-in-out infinite;
+    }
+    @keyframes notify-slide {
+      0% { transform: translateY(-30px); opacity: 0; }
+      15% { transform: translateY(0); opacity: 1; }
+      85% { transform: translateY(0); opacity: 1; }
+      100% { transform: translateY(-30px); opacity: 0; }
+    }
+    .notification-alert {
+      animation: notify-slide 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .qr-box img, .qr-box canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 0.5rem;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen bg-slate-950 text-slate-100">
+
+  <!-- Hidden File Input for Background Image Upload -->
+  <input id="imageUploadInput" type="file" accept="image/*" class="hidden" />
+
+  <!-- Top Navigation / HUD Bar -->
+  <header class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/95 border-b border-slate-800 shadow-lg z-20 shrink-0">
+    <!-- Brand & Mode Badge -->
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-blue-500 to-amber-400 flex items-center justify-center shadow-md border border-white/20">
+        <svg class="w-5 h-5 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <rect x="3" y="3" width="18" height="18" rx="3"/>
+          <circle cx="12" cy="12" r="3" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="leading-tight">
+        <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">TargetSpot</h1>
+        <p id="modeBadge" class="text-[11px] font-semibold uppercase tracking-wider text-amber-400">Notebook Describer Mode</p>
+      </div>
+    </div>
+
+    <!-- Live Metrics -->
+    <div id="metricsBar" class="flex items-center gap-1.5 sm:gap-2">
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Hits</span>
+        <span id="hitsDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">0/0</span>
+      </div>
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Misses</span>
+        <span id="missesDisplay" class="text-sm sm:text-base font-black tabular-nums text-rose-400">0/∞</span>
+      </div>
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Time</span>
+        <span id="timerDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">02:00</span>
+      </div>
+    </div>
+
+    <!-- Toolbar Controls -->
+    <div id="toolbarActions" class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <!-- Setup Controls (Notebook Setup Phase) -->
+      <div id="setupToolbar" class="flex flex-wrap items-center gap-1.5">
+        <div id="timerControlGroup" class="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700">
+          <label for="timerInput" class="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Timer</label>
+          <input id="timerInput" type="number" min="10" max="600" step="10" value="120"
+                 class="w-12 px-1 py-0.5 rounded bg-slate-950 border border-slate-600 text-xs font-bold text-white text-center tabular-nums focus:outline-none focus:border-amber-400" />
+          <span class="text-[10px] text-slate-400">s</span>
+        </div>
+
+        <button id="btnUploadImage" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow flex items-center gap-1.5" title="Upload background image">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>Image</span>
+        </button>
+
+        <select id="presetSceneSelect" class="px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 focus:outline-none focus:border-amber-400">
+          <option value="">Starter Scenes…</option>
+          <option value="desk">Desk Scene</option>
+          <option value="living">Living Room</option>
+          <option value="street">City Street</option>
+        </select>
+
+        <span id="boxCounterBadge" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-200 tabular-nums">
+          Hidden Objects: 0
+        </span>
+
+        <button id="btnUndoBox" disabled class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Undo
+        </button>
+
+        <button id="btnClearBoxes" disabled class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-rose-300">
+          Clear
+        </button>
+
+        <button id="btnStartRound" disabled class="hud-btn px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 border border-emerald-400 text-white shadow">
+          Start Describing Session
+        </button>
+      </div>
+
+      <!-- Play Controls (Notebook Active Describing Phase) -->
+      <div id="playToolbar" class="hidden flex-wrap items-center gap-1.5">
+        <button id="btnPrevObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+          ← Prev
+        </button>
+        <button id="btnNextObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+          Next →
+        </button>
+        <button id="btnSkipObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300">
+          Skip Target
+        </button>
+        <button id="btnPause" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Pause
+        </button>
+        <button id="btnRestart" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Restart
+        </button>
+        <button id="btnBackToSetup" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300">
+          Back to Setup
+        </button>
+      </div>
+
+      <!-- Phone QR Code Button -->
+      <button id="btnRoomQR" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/60 text-indigo-200 flex items-center gap-1.5">
+        <span id="roomStatusDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="btnRoomQRLabel">Student Phones: 0</span>
+      </button>
+
+      <button id="btnSound" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300">
+        🔊 On
+      </button>
+    </div>
+  </header>
+
+  <!-- Notification Banner Overlay (Describer informed when students click) -->
+  <div id="describerNotification" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-5 py-3 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold shadow-2xl border border-emerald-300 notification-alert">
+    <div class="w-7 h-7 rounded-full bg-white flex items-center justify-center text-emerald-600 shrink-0">
+      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+    </div>
+    <div class="leading-tight text-sm">
+      <div id="notifyTextMain">Target Object Clicked!</div>
+      <div id="notifyTextSub" class="text-xs font-medium text-emerald-950">Moving on to the next object...</div>
+    </div>
+  </div>
+
+  <!-- Main Area -->
+  <main id="mainArena" class="relative flex-1 flex flex-col md:flex-row gap-2 p-2 min-h-0 bg-slate-950 overflow-hidden">
+
+    <!-- Notebook Describer View -->
+    <section id="playerPanel" class="relative flex-1 flex flex-col rounded-2xl overflow-hidden border border-amber-500/40 bg-slate-900 shadow-2xl min-h-0 min-w-0">
+      
+      <div class="absolute top-2.5 left-3 z-10 flex items-center gap-2 pointer-events-none">
+        <span id="playerLabelBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-slate-950/85 border border-amber-500/50 text-amber-300 backdrop-blur">
+          Notebook Monitor (Describer Only)
+        </span>
+        <span id="playerSyncPill" class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold bg-slate-950/75 border border-slate-700 text-slate-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> <span id="playerSyncText">Room Live</span>
+        </span>
+      </div>
+
+      <!-- Current Object Prompter for Describer -->
+      <div id="describerPromptBox" class="hidden absolute top-12 left-3 z-10 max-w-sm p-3 rounded-xl bg-slate-950/90 border-2 border-amber-500/70 shadow-2xl backdrop-blur">
+        <div class="text-[10px] uppercase font-extrabold tracking-wider text-amber-400">Now Describing:</div>
+        <div id="describerTargetTitle" class="text-base font-black text-white mt-0.5">Object #1 (Highlighted)</div>
+        <div class="text-xs text-slate-400 mt-1">Describe the covered area to students on their phones!</div>
+        <div id="describerTargetNote" class="text-xs italic text-amber-300 bg-amber-500/10 rounded px-1.5 py-1 mt-2 border border-amber-500/20">
+          Waiting for students to click this object...
+        </div>
+      </div>
+
+      <div id="timerOverlayPlayer" class="absolute top-2.5 right-3 z-10 px-3 py-1 rounded-full bg-slate-950/85 border border-emerald-500/40 text-emerald-300 text-sm sm:text-base font-black tabular-nums backdrop-blur pointer-events-none shadow-lg">
+        02:00
+      </div>
+
+      <!-- Setup Empty State -->
+      <div id="setupEmptyPrompt" class="absolute inset-0 z-10 flex items-center justify-center p-6 pointer-events-none">
+        <div class="bg-slate-950/90 border border-slate-700 rounded-2xl p-6 max-w-md text-center backdrop-blur shadow-xl pointer-events-auto">
+          <div class="w-12 h-12 mx-auto mb-3 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
+            </svg>
+          </div>
+          <h2 class="text-lg font-extrabold text-white mb-1">Upload Your Lesson Image</h2>
+          <p class="text-xs text-slate-400 mb-4">Upload an image or pick a starter scene, then click & drag boxes over hidden objects that students will find.</p>
+          <div class="flex flex-wrap gap-2 justify-center mb-3">
+            <button id="btnUploadEmpty" class="hud-btn px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow">
+              Upload Image File
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1.5 justify-center pt-2 border-t border-slate-800">
+            <span class="w-full text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-1">Or Quick Scenes</span>
+            <button data-preset="desk" class="preset-quick-btn hud-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">Cozy Desk</button>
+            <button data-preset="living" class="
