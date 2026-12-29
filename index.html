@@ -1284,6 +1284,11 @@
       // Toolbar / Events binding
       btnUploadImage.addEventListener('click', () => imageUploadInput.click());
       btnUploadEmpty.addEventListener('click', () => imageUploadInput.click());
+      imageUploadInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleImageFile(file);
+        e.target.value = '';
+      });
 
       presetSceneSelect.addEventListener('change', (e) => {
         if (e.target.value) { loadPresetScene(e.target.value); e.target.value = ''; }
