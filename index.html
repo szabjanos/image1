@@ -110,6 +110,10 @@
         <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Misses</span>
         <span id="missesDisplay" class="text-sm sm:text-base font-black tabular-nums text-rose-400">0/∞</span>
       </div>
+      <div id="myScorePill" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-950/90 border border-indigo-500/60">
+        <span class="text-[10px] uppercase tracking-wider text-indigo-300 font-semibold">My Score</span>
+        <span id="myScoreDisplay" class="text-sm sm:text-base font-black tabular-nums text-amber-400">0</span>
+      </div>
       <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
         <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Time</span>
         <span id="timerDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">02:00</span>
@@ -388,6 +392,8 @@
           </div>
         </div>
 
+        <div id="podiumContainer" class="mb-4"></div>
+
         <div id="gameOverButtons" class="flex gap-2">
           <button id="btnPlayAgain" class="hud-btn flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow">
             Restart Round
@@ -396,6 +402,9 @@
             Setup New Objects
           </button>
         </div>
+        <p id="phoneGameOverNote" class="hidden text-xs text-slate-400 italic mt-2">
+          Waiting for describer to start a new round…
+        </p>
       </div>
     </div>
 
@@ -408,6 +417,8 @@
       const MAX_BOXES_LIMIT = 15;
       const MAX_IMG_DIM = 1280;
       const IMG_JPEG_QUALITY = 0.82;
+      const POINTS_HIT = 100;
+      const POINTS_MISS = 25;
 
       const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f97316'];
 
@@ -538,6 +549,9 @@
           roomCode: state.roomCode,
           phase: state.phase,
           totalBoxes: state.boxes.length,
+          hits: state.hits,
+          misses: state.misses,
+          students: state.students,
           timeRemaining: state.timeRemaining,
           paused: state.paused,
           gameOver: state.gameOver,
@@ -559,6 +573,7 @@
         });
       }
 
+      let notifyTimeout = null;
       function showDescriberNotification(studentName, targetNum) {
         const notify = document.getElementById('describerNotification');
         const mainText = document.getElementById('notifyTextMain');
@@ -567,10 +582,13 @@
         mainText.textContent = `${studentName} found Object #${targetNum}!`;
         subText.textContent = `Moving on to next described target...`;
         
-        notify.classList.remove('hidden');
+        if (notifyTimeout) clearTimeout(notifyTimeout);
+        notify.classList.remove('hidden', 'notification-alert');
+        void notify.offsetWidth; // trigger reflow to restart animation
+        notify.classList.add('notification-alert');
         playSound('notify');
 
-        setTimeout(() => {
+        notifyTimeout = setTimeout(() => {
           notify.classList.add('hidden');
         }, 3400);
       }
@@ -599,7 +617,9 @@
                   id: sId,
                   name: sName,
                   color: PALETTE[colorIdx],
-                  hits: 0
+                  hits: 0,
+                  misses: 0,
+                  score: 0
                 };
                 studentConnections.set(sId, conn);
 
@@ -719,8 +739,11 @@
 
         if (isHit) {
           activeBox.status = 'found';
+          activeBox.foundBy = student.name;
+          activeBox.foundByColor = student.color;
           state.hits++;
           student.hits++;
+          student.score = (student.score || 0) + POINTS_HIT;
 
           try { conn.send({ type: 'FEEDBACK', hit: true }); } catch (_) {}
           showDescriberNotification(student.name, state.currentBoxIndex + 1);
@@ -743,8 +766,11 @@
           updateUI();
         } else {
           state.misses++;
+          student.misses = (student.misses || 0) + 1;
+          student.score = (student.score || 0) - POINTS_MISS;
           try { conn.send({ type: 'FEEDBACK', hit: false }); } catch (_) {}
           playSound('miss');
+          broadcastToPhones(false);
           updateUI();
         }
       }
@@ -753,6 +779,10 @@
         if (!payload) return;
         state.roomCode = payload.roomCode;
         state.phase = payload.phase;
+        if (typeof payload.totalBoxes === 'number') state.totalBoxes = payload.totalBoxes;
+        if (typeof payload.hits === 'number') state.hits = payload.hits;
+        if (typeof payload.misses === 'number') state.misses = payload.misses;
+        if (payload.students) state.students = payload.students;
         if (payload.imageDataUrl) {
           state.imageDataUrl = payload.imageDataUrl;
           setImageFromDataUrl(payload.imageDataUrl);
@@ -933,7 +963,7 @@
       }
 
       function updateUI() {
-        const total = state.boxes.length;
+        const total = isHostWindow ? state.boxes.length : (state.totalBoxes || 0);
         hitsDisplay.textContent = `${state.hits}/${total}`;
         missesDisplay.textContent = String(state.misses);
 
@@ -994,6 +1024,21 @@
         }
 
         if (isPhoneWindow) {
+          modeBadge.textContent = 'Student Phone Mode';
+          playerLabelBadge.textContent = 'Student Phone';
+          setupToolbar.classList.add('hidden');
+          setupToolbar.classList.remove('flex');
+          playToolbar.classList.add('hidden');
+          playToolbar.classList.remove('flex');
+          btnRoomQR.classList.add('hidden');
+          document.getElementById('gameOverButtons').classList.add('hidden');
+          document.getElementById('pauseOverlayButtons').classList.add('hidden');
+          document.getElementById('phoneGameOverNote').classList.remove('hidden');
+          const myScorePill = document.getElementById('myScorePill');
+          myScorePill.classList.remove('hidden');
+          myScorePill.classList.add('flex');
+          const me = state.students && state.students[myStudentId];
+          document.getElementById('myScoreDisplay').textContent = String(me ? (me.score || 0) : 0);
           setupEmptyPrompt.classList.add('hidden');
           setupHintPill.classList.add('hidden');
           const showOverlay = !phoneConnected || state.phase !== 'play';
@@ -1009,6 +1054,41 @@
           finalHitsDisplay.textContent = `${state.hits}/${total}`;
           finalMissesDisplay.textContent = String(state.misses);
           finalTimeDisplay.textContent = formatTime(state.timeRemaining);
+
+          const podiumEl = document.getElementById('podiumContainer');
+          const ranked = Object.values(state.students || {}).sort((a, b) => (b.score || 0) - (a.score || 0) || (b.hits || 0) - (a.hits || 0));
+          if (ranked.length === 0) {
+            podiumEl.innerHTML = '';
+          } else {
+            const top3 = [ranked[1], ranked[0], ranked[2]]; // 2nd, 1st, 3rd
+            const heights = ['h-16', 'h-24', 'h-12'];
+            const medals = ['🥈 2nd', '🥇 1st', '🥉 3rd'];
+            const borders = ['border-slate-400/60 bg-slate-800/90', 'border-amber-400 bg-amber-500/20', 'border-amber-700/60 bg-amber-950/40'];
+            const podiumHtml = top3.map((s, i) => {
+              if (!s) return '<div class="flex-1"></div>';
+              return `
+                <div class="flex-1 flex flex-col items-center justify-end">
+                  <div class="text-xs font-extrabold text-white truncate max-w-[90px] mb-1">${s.name}</div>
+                  <div class="w-full ${heights[i]} rounded-t-xl border-t-2 border-x ${borders[i]} flex flex-col items-center justify-center p-1">
+                    <span class="text-[11px] font-bold text-slate-200">${medals[i]}</span>
+                    <span class="text-sm font-black tabular-nums text-amber-300">${s.score || 0} pts</span>
+                  </div>
+                </div>`;
+            }).join('');
+
+            const restHtml = ranked.slice(3).map((s, idx) => `
+              <div class="flex items-center justify-between text-xs px-3 py-1 rounded-lg bg-slate-950/70 border border-slate-800">
+                <span class="text-slate-300 font-semibold">${idx + 4}. ${s.name}</span>
+                <span class="font-bold tabular-nums text-amber-300">${s.score || 0} pts</span>
+              </div>
+            `).join('');
+
+            podiumEl.innerHTML = `
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-2">Leaderboard Podium</div>
+              <div class="flex items-end gap-2 px-2 pt-2 border-b border-slate-700">${podiumHtml}</div>
+              ${restHtml ? `<div class="mt-2 space-y-1 max-h-24 overflow-y-auto">${restHtml}</div>` : ''}
+            `;
+          }
         }
       }
 
@@ -1018,7 +1098,12 @@
         state.currentBoxIndex = 0;
         state.hits = 0;
         state.misses = 0;
-        state.boxes.forEach(b => b.status = 'pending');
+        Object.values(state.students).forEach(s => {
+          s.hits = 0;
+          s.misses = 0;
+          s.score = 0;
+        });
+        state.boxes.forEach(b => { b.status = 'pending'; delete b.foundBy; delete b.foundByColor; });
         state.durationSeconds = Math.max(10, parseInt(timerInput.value, 10) || 120);
         state.timeRemaining = state.durationSeconds;
         state.paused = false;
@@ -1115,10 +1200,16 @@
 
         if (isHostWindow && state.phase === 'play' && !state.paused && !state.gameOver) {
           state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+          const formatted = formatTime(state.timeRemaining);
+          if (timerDisplay.textContent !== formatted) {
+            timerDisplay.textContent = formatted;
+            timerOverlayPlayer.textContent = formatted;
+          }
           if (state.timeRemaining <= 0) {
             state.gameOver = true;
             playSound('miss');
             updateUI();
+            broadcastToPhones(false);
           }
         }
 
@@ -1208,10 +1299,9 @@
             if (box.status === 'found') {
               drawTargetBox(pCtx, imgRect, box, '✓', '#10b981', 'rgba(16, 185, 129, 0.15)', false);
             } else if (isCurrent) {
-              const pulse = 0.2 + 0.1 * Math.sin(nowMs / 180);
-              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#f59e0b', `rgba(245, 158, 11, ${pulse})`, true);
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#f59e0b', '#0f172a', true);
             } else {
-              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#475569', 'rgba(71, 85, 105, 0.1)', false);
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#475569', '#0f172a', false);
             }
           });
         }
